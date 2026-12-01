@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>RelayGate — Control Tower &amp; Mind Memory Portal</title>
+<style>
+  :root{--bg:#f4f6f9;--surface:#ffffff;--rail:#0f172a;--border:#e2e8f0;--accent:#0d9488;
+        --text:#0f172a;--dim:#64748b;--green:#16a34a;--yellow:#d97706;--red:#dc2626}
+  [data-theme="dark"]{--bg:#0b1120;--surface:#111827;--rail:#060a14;--border:#1e293b;--accent:#14b8a6;
+        --text:#e2e8f0;--dim:#94a3b8;--green:#22c55e;--yellow:#eab308;--red:#ef4444}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;font-size:14px;min-height:100vh;display:flex}
+  aside{width:230px;background:var(--rail);color:#e2e8f0;padding:20px 14px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+  aside h1{font-size:1.05rem;letter-spacing:.05em;color:#14b8a6;margin-bottom:4px}
+  aside .sub{font-size:.75rem;color:#94a3b8;margin-bottom:16px}
+  aside button{background:none;border:none;color:#cbd5e1;text-align:left;padding:10px 12px;border-radius:6px;cursor:pointer;font-size:.88rem}
+  aside button.active,aside button:hover{background:#1e293b;color:#14b8a6}
+  main{flex:1;display:flex;flex-direction:column;min-width:0}
+  header{background:var(--surface);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  header input{padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);width:260px;font-size:.82rem}
+  .btn{background:var(--accent);color:#fff;border:none;padding:7px 14px;border-radius:6px;cursor:pointer;font-size:.82rem;font-weight:600}
+  .btn-outline{background:none;border:1px solid var(--border);color:var(--text);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:.82rem}
+  section{display:none;padding:24px}
+  section.active{display:block}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin-bottom:20px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px}
+  .card .label{color:var(--dim);font-size:.75rem;text-transform:uppercase;margin-bottom:4px}
+  .card .val{font-size:1.45rem;font-weight:700}
+  table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-top:12px}
+  th{text-align:left;padding:10px 12px;font-size:.75rem;text-transform:uppercase;color:var(--dim);border-bottom:1px solid var(--border)}
+  td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+  .badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.74rem;font-weight:600}
+  .hold,.non_compliant,.rejected,.unowned,.conflicting{background:rgba(220,38,38,.14);color:var(--red)}
+  .ready,.compliant,.approved,.covered{background:rgba(22,163,74,.14);color:var(--green)}
+  .review_required,.pending_review,.unverified{background:rgba(217,119,6,.15);color:var(--yellow)}
+  .form-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .form-row input,.form-row select{padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
+  .chat-log{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;min-height:260px;max-height:420px;overflow-y:auto;margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
+  .msg{padding:10px 14px;border-radius:8px;max-width:85%;line-height:1.45}
+  .msg.user{align-self:flex-end;background:var(--accent);color:#fff}
+  .msg.bot{align-self:flex-start;background:var(--bg);border:1px solid var(--border)}
+  #toast{position:fixed;bottom:20px;right:20px;background:var(--rail);color:#fff;padding:10px 16px;border-radius:6px;display:none}
+</style>
+</head>
+<body>
+<aside>
+  <h1>⚡ RELAYGATE</h1>
+  <div class="sub">OFCI Assurance &amp; Mind Memory</div>
+  <button class="active" onclick="showTab('overview', this)">📊 Overview &amp; Gate</button>
+  <button onclick="showTab('memory', this)">🧠 Mind Memory</button>
+  <button onclick="showTab('sops', this)">📋 SOP Compliance</button>
+  <button onclick="showTab('chat', this)">💬 Agent Chat (MCP)</button>
+</aside>
+<main>
+  <header>
+    <span style="color:var(--dim);font-size:.82rem">Backend API:</span>
+    <input id="apiBase" placeholder="http://127.0.0.1:8000"/>
+    <button class="btn-outline" onclick="saveApi()">Connect</button>
+    <button class="btn-outline" style="margin-left:auto" onclick="toggleTheme()">🌗 Theme</button>
+  </header>
+
+  <section id="overview" class="active">
+    <div class="form-row">
+      <select id="providerSelect">
+        <option value="auto">Provider: auto (smart cost router)</option>
+        <option value="ollama">Local Ollama</option>
+        <option value="gemini">Cloud Gemini (free tier)</option>
+        <option value="groq">Cloud Groq (free tier)</option>
+        <option value="deterministic">Deterministic only</option>
+      </select>
+      <input id="modelInput" placeholder="Optional model override"/>
+      <button class="btn" onclick="runAnalyze()">▶ Run Gate Analysis</button>
+    </div>
+    <div class="grid" id="metrics"></div>
+    <h3>Interface Obligation Matrix</h3>
+    <table>
+      <thead><tr><th>ID</th><th>Kind</th><th>Obligation</th><th>Status</th><th>Rationale</th></tr></thead>
+      <tbody id="findingsBody"></tbody>
+    </table>
+  </section>
+
+  <section id="memory">
+    <h3>Propose Context to Mind Memory</h3>
+    <div class="form-row" style="margin-top:8px">
+      <input id="memTitle" placeholder="Title (e.g. Apex DCIM exclusion)" style="min-width:200px"/>
+      <input id="memContent" placeholder="Content / learning..." style="flex:1;min-width:240px"/>
+      <select id="memScope">
+        <option value="project">project</option>
+        <option value="vendor">vendor</option>
+        <option value="package">package</option>
+        <option value="global">global</option>
+      </select>
+      <input id="memTarget" placeholder="Target (* or Vendor)" value="*"/>
+      <button class="btn" onclick="proposeMemory()">+ Propose</button>
+    </div>
+    <table>
+      <thead><tr><th>ID</th><th>Scope</th><th>Title &amp; Content</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="memoryBody"></tbody>
+    </table>
+  </section>
+
+  <section id="sops">
+    <div class="form-row">
+      <button class="btn" onclick="checkSop()">✓ Evaluate SOP-MV-01 on MV-SWGR-A</button>
+    </div>
+    <div id="sopResult"></div>
+  </section>
+
+  <section id="chat">
+    <div class="chat-log" id="chatLog">
+      <div class="msg bot">Ask me in plain English — e.g. <i>"can you add this context of apex dcim exclusion in mind memory"</i> or <i>"check SOP compliance for MV-SWGR-A"</i>.</div>
+    </div>
+    <div class="form-row">
+      <input id="chatInput" style="flex:1" placeholder="Type a natural-language instruction..." onkeydown="if(event.key==='Enter')sendChat()"/>
+      <button class="btn" onclick="sendChat()">Send</button>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+const AUTO_API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost' || location.protocol === 'file:')
+  ? 'http://127.0.0.1:8000'
+  : window.location.origin;
+const DEFAULT_API = localStorage.getItem('relaygate_api') || AUTO_API;
+document.getElementById('apiBase').value = DEFAULT_API;
+if(localStorage.getItem('relaygate_theme')==='dark') document.documentElement.setAttribute('data-theme','dark');
+
+function api(){ return document.getElementById('apiBase').value.replace(/\/+$/,''); }
+function saveApi(){ localStorage.setItem('relaygate_api', api()); toast('API endpoint updated'); loadOverview(); }
+function toggleTheme(){
+  const next = document.documentElement.getAttribute('data-theme')==='dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('relaygate_theme', next);
+}
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block'; setTimeout(()=>t.style.display='none',2600); }
+function showTab(id, btn){
+  document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
+  document.querySelectorAll('aside button').forEach(b=>b.classList.remove('active'));
+  document.getElementById(id).classList.add('active'); btn.classList.add('active');
+}
+function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+async function loadOverview(){
+  try{
+    const r = await fetch(api()+'/api/overview');
+    const d = await r.json();
+    const rep = d.latest_report || {decision:'unknown',findings:[]};
+    const t = d.telemetry || {};
+    document.getElementById('metrics').innerHTML = `
+      <div class="card"><div class="label">Gate Decision</div><div class="val"><span class="badge ${rep.decision}">${String(rep.decision).toUpperCase()}</span></div></div>
+      <div class="card"><div class="label">Total Runs</div><div class="val">${t.total_runs||0}</div></div>
+      <div class="card"><div class="label">Approved Memories</div><div class="val">${t.approved_memories||0}</div></div>
+      <div class="card"><div class="label">Pending Review</div><div class="val">${t.pending_memories||0}</div></div>`;
+    document.getElementById('findingsBody').innerHTML = (rep.findings||[]).map(f=>`
+      <tr><td>${f.id}</td><td>${f.obligation.interface_kind}</td>
+      <td><b>${esc(f.obligation.title)}</b></td>
+      <td><span class="badge ${f.status}">${f.status.toUpperCase()}</span></td>
+      <td>${esc(f.rationale)}</td></tr>`).join('');
+    renderMemories(d.memories||[]);
+  }catch(e){ toast('Connect to a running RelayGate API URL'); }
+}
+
+function renderMemories(list){
+  document.getElementById('memoryBody').innerHTML = list.map(m=>`
+    <tr><td>${m.id}</td><td><b>${m.scope}</b><br>${esc(m.scope_target)}</td>
+    <td><b>${esc(m.title)}</b><br>${esc(m.content)}</td>
+    <td><span class="badge ${m.status}">${m.status.toUpperCase()}</span></td>
+    <td>${m.status==='pending_review'?`<button class="btn" onclick="reviewMem('${m.id}','approve')">Approve</button> <button class="btn-outline" onclick="reviewMem('${m.id}','reject')">Reject</button>`:'—'}</td></tr>`).join('');
+}
+
+async function proposeMemory(){
+  const body = {title:document.getElementById('memTitle').value, content:document.getElementById('memContent').value, scope:document.getElementById('memScope').value, target:document.getElementById('memTarget').value};
+  await fetch(api()+'/api/memories',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  toast('Memory proposed (pending review)'); loadOverview();
+}
+async function reviewMem(id, action){
+  await fetch(api()+`/api/memories/${id}/${action}`,{method:'POST'});
+  toast(`Memory ${action}d`); loadOverview();
+}
+async function runAnalyze(){
+  const body = {package_ref:'MV-SWGR-A', provider:document.getElementById('providerSelect').value, model:document.getElementById('modelInput').value||null};
+  const r = await fetch(api()+'/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok){ const err = await r.json().catch(()=>({})); toast('Error: '+(err.detail||r.status)); return; }
+  toast('Analysis complete'); loadOverview();
+}
+async function checkSop(){
+  const r = await fetch(api()+'/api/sops/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package_ref:'MV-SWGR-A',sop_code:'SOP-MV-01'})});
+  const d = await r.json();
+  document.getElementById('sopResult').innerHTML = `<h3>${d.sop_code}: <span class="badge ${d.overall_status}">${d.overall_status.toUpperCase()}</span></h3>` +
+    '<table><thead><tr><th>Interface</th><th>Requirement</th><th>Status</th><th>Rationale</th></tr></thead><tbody>' +
+    d.findings.map(f=>`<tr><td>${f.checkpoint.interface_kind}</td><td>${esc(f.checkpoint.requirement_summary)}</td><td><span class="badge ${f.status}">${f.status.toUpperCase()}</span></td><td>${esc(f.rationale)}</td></tr>`).join('') + '</tbody></table>';
+}
+async function sendChat(){
+  const inp = document.getElementById('chatInput'); const msg = inp.value.trim(); if(!msg) return;
+  inp.value=''; const log = document.getElementById('chatLog');
+  log.innerHTML += `<div class="msg user">${esc(msg)}</div>`;
+  const r = await fetch(api()+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})});
+  const d = await r.json();
+  log.innerHTML += `<div class="msg bot"><b>[${esc(d.tool)} via ${esc(d.router_engine)}]</b><br>${esc(d.summary)}</div>`;
+  log.scrollTop = log.scrollHeight; loadOverview();
+}
+loadOverview();
+</script>
+</body>
+</html>
