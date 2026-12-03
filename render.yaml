@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: relaygate-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: RELAYGATE_CORS_ORIGINS
+        value: "*"
+      - key: RELAYGATE_PROJECT_PATH
+        value: /tmp/relaygate-workspace
+      # Optional: set in Render Dashboard for persistent cloud DB & free cloud LLM
+      # - key: TURSO_DATABASE_URL
+      # - key: TURSO_AUTH_TOKEN
+      # - key: GEMINI_API_KEY
+      # - key: GROQ_API_KEY

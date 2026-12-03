@@ -1,0 +1,13 @@
+.venv/
+demo-project/
+demo-sqlite/
+helios-demo/
+.relaygate/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+tests/
+docs/
+.github/
+cloud-workspace/
