@@ -23,7 +23,7 @@ from relaygate.domain.models import (
 )
 from relaygate.infrastructure.ollama import LocalModelError, OllamaHealth
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
 
 
@@ -113,13 +113,16 @@ class CloudLLMExtractor:
             raise LocalModelError(f"Missing API key for cloud provider {self.provider!r}.")
         try:
             if self.provider == "gemini":
-                url = f"{self.base_url}/models/{self.model}:generateContent?key={self.api_key}"
+                url = f"{self.base_url}/models/{self.model}:generateContent"
+                headers = {"x-goog-api-key": self.api_key}
                 payload: dict[str, Any] = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                     "generationConfig": self._gemini_generation_config(json_mode=False),
                 }
-                response = httpx.post(url, json=payload, timeout=self.timeout_seconds)
+                response = httpx.post(
+                    url, headers=headers, json=payload, timeout=self.timeout_seconds
+                )
                 response.raise_for_status()
                 candidates = response.json().get("candidates", [])
                 if not candidates:
@@ -158,7 +161,8 @@ class CloudLLMExtractor:
         instructions = _build_extraction_prompt(spans, obligations, memory_context)
         try:
             if self.provider == "gemini":
-                url = f"{self.base_url}/models/{self.model}:generateContent?key={self.api_key}"
+                url = f"{self.base_url}/models/{self.model}:generateContent"
+                headers = {"x-goog-api-key": self.api_key}
                 payload: dict[str, Any] = {
                     "systemInstruction": {
                         "parts": [{"text": "You are a precise evidence extraction engine."}]
@@ -166,7 +170,9 @@ class CloudLLMExtractor:
                     "contents": [{"role": "user", "parts": [{"text": instructions}]}],
                     "generationConfig": self._gemini_generation_config(json_mode=True),
                 }
-                response = httpx.post(url, json=payload, timeout=self.timeout_seconds)
+                response = httpx.post(
+                    url, headers=headers, json=payload, timeout=self.timeout_seconds
+                )
                 response.raise_for_status()
                 candidates = response.json().get("candidates", [])
                 if not candidates:

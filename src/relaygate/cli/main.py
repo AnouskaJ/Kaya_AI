@@ -9,6 +9,7 @@ from rich.markup import escape
 
 from relaygate.application.memory_service import InsightsService, MemoryService, SOPService
 from relaygate.application.services import AnalysisOptions, RelayGateService
+from relaygate.cli.progress import AnalysisProgress
 from relaygate.cli.render import (
     render_doctor,
     render_evidence,
@@ -131,7 +132,9 @@ def analyze(
     ] = "auto",
     model: Annotated[
         str | None,
-        typer.Option(help="Override model name (e.g. qwen3:4b-instruct, gemini-2.5-flash)."),
+        typer.Option(
+            help="Override model name (e.g. qwen3:4b-instruct, gemini-3.5-flash-lite)."
+        ),
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print machine-readable JSON.")] = False,
 ) -> None:
@@ -142,15 +145,8 @@ def analyze(
         if as_json:
             report = service.analyze(package, options)
         else:
-            with console.status(
-                "[bold cyan]...RelayGate is thinking:[/] [dim]initializing evidence pipeline...[/]",
-                spinner="dots",
-            ) as status:
-
-                def on_progress(msg: str) -> None:
-                    status.update(f"[bold cyan]...RelayGate is thinking:[/] {msg}")
-
-                report = service.analyze(package, options, progress_callback=on_progress)
+            with AnalysisProgress(console) as progress:
+                report = service.analyze(package, options, progress_callback=progress)
     except (WorkspaceError, ValueError) as error:
         fail(error)
     if as_json:

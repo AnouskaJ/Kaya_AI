@@ -81,9 +81,18 @@ class RelayGateService:
         self.workspace.persist_source_spans(spans)
 
         if progress_callback:
+            progress_callback(
+                f"read {len(state.documents)} project documents into {len(spans)} source spans "
+                "with source locations."
+            )
             progress_callback(f"running baseline extraction across {len(spans)} source spans...")
 
         claims = self.deterministic_extractor.extract(spans, obligations)
+        if progress_callback:
+            progress_callback(
+                f"deterministic pass identified {len(claims)} explicit requirement claim(s); "
+                "checking what still needs model review."
+            )
         extraction_mode = "deterministic"
         model_name: str | None = None
         extraction_notes: list[str] = []
@@ -109,7 +118,8 @@ class RelayGateService:
                 ):
                     if progress_callback:
                         progress_callback(
-                            f"{selection.provider} model {selection.extractor.model} ready"
+                            f"{selection.provider} model {selection.extractor.model} ready; "
+                            f"{selection.reason}"
                         )
                     local_claims, rejected_count, failed_groups = self._extract_local_claims(
                         spans,
@@ -155,7 +165,8 @@ class RelayGateService:
 
         if progress_callback:
             progress_callback(
-                f"evaluating deterministic gate policy across {len(obligations)} obligations..."
+                f"evaluating deterministic gate policy across {len(obligations)} obligations; "
+                "checking requirements, ownership, and verification evidence..."
             )
 
         findings = [
@@ -205,14 +216,28 @@ class RelayGateService:
         work_items: list[tuple[str, list[Obligation], list[SourceSpan]]] = []
         for interface_kind, group in grouped.items():
             if progress_callback:
-                progress_callback(f"screening source spans for {interface_kind} obligations...")
+                progress_callback(
+                    f"screening source spans for {interface_kind} obligations against "
+                    "their package-specific keywords..."
+                )
             candidates = relevant_spans(spans, group)
             if candidates:
                 work_items.append((interface_kind, group, candidates))
+            elif progress_callback:
+                progress_callback(
+                    f"no source spans matched {interface_kind} obligations; "
+                    "skipping the model call for this category."
+                )
 
         def _run_group(
             item: tuple[str, list[Obligation], list[SourceSpan]],
-        ) -> tuple[str, list[Obligation], list[SourceSpan], list[EvidenceClaim] | None, LocalModelError | None]:
+        ) -> tuple[
+            str,
+            list[Obligation],
+            list[SourceSpan],
+            list[EvidenceClaim] | None,
+            LocalModelError | None,
+        ]:
             kind, grp, cands = item
             if progress_callback:
                 progress_callback(
@@ -223,17 +248,16 @@ class RelayGateService:
             stop_heartbeat = Event()
             heartbeat: Thread | None = None
             if progress_callback and isinstance(active_extractor, OllamaStructuredExtractor):
+
                 def report_wait() -> None:
                     while not stop_heartbeat.wait(3.0):
                         elapsed = int(monotonic() - started)
                         progress_callback(
                             f"local inference running for {elapsed}s on {kind}; "
-                            "waiting for structured output (source evidence stays local)..."
+                            "extracting exact-quote claims from local source passages..."
                         )
 
-                heartbeat = Thread(
-                    target=report_wait, name="relaygate-llm-progress", daemon=True
-                )
+                heartbeat = Thread(target=report_wait, name="relaygate-llm-progress", daemon=True)
                 heartbeat.start()
             try:
                 relevant_memory = [
@@ -248,15 +272,14 @@ class RelayGateService:
                 if relevant_memory and progress_callback:
                     progress_callback(
                         f"retrieved {len(relevant_memory)} approved memory card(s) "
-                        f"relevant to {kind}; keeping them separate from citable evidence..."
+                        f"relevant to {kind}; using them as search context, not as evidence..."
                     )
-                drafts = active_extractor.extract(
-                    cands, grp, memory_context=relevant_memory
-                )
+                drafts = active_extractor.extract(cands, grp, memory_context=relevant_memory)
                 if progress_callback:
                     progress_callback(
                         f"received {len(drafts)} {kind} claim draft(s) in "
-                        f"{int(monotonic() - started)}s; validating source citations..."
+                        f"{int(monotonic() - started)}s; checking each quote against its "
+                        "original source span..."
                     )
                 return kind, grp, cands, drafts, None
             except LocalModelError as error:

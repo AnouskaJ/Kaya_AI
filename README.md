@@ -163,6 +163,7 @@ Configuration can be supplied through environment variables:
 export RELAYGATE_OLLAMA_MODEL="qwen3:4b-instruct"
 export RELAYGATE_OLLAMA_BASE_URL="http://127.0.0.1:11434"
 export RELAYGATE_OLLAMA_TIMEOUT_SECONDS="240"
+export RELAYGATE_OLLAMA_NUM_CTX="4096"
 ```
 
 PowerShell:
@@ -171,7 +172,23 @@ PowerShell:
 $env:RELAYGATE_OLLAMA_MODEL = "qwen3:4b-instruct"
 $env:RELAYGATE_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 $env:RELAYGATE_OLLAMA_TIMEOUT_SECONDS = "240"
+$env:RELAYGATE_OLLAMA_NUM_CTX = "4096"
 ```
+
+The CLI keeps completed analysis stages on screen and updates only the current activity line. Ollama uses a 4,096-token context for typical category prompts and raises it automatically for longer inputs. A smaller model such as `qwen3:1.7b` can be selected with `--model qwen3:1.7b` to trade some extraction quality for speed; exact source-quote validation and deterministic gate rules still apply. Actual latency depends on the computer and model, so benchmark the smaller model on your demo documents before relying on it.
+
+### Use Gemini for a faster cloud-backed demo
+
+Gemini support uses `GEMINI_API_KEY` and defaults to `gemini-3.5-flash-lite`. In PowerShell, enter the key through a masked prompt, then run the package analysis:
+
+```powershell
+$secureKey = Read-Host "Gemini API key" -AsSecureString
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $secureKey).Password
+Remove-Variable secureKey
+relaygate analyze --package MV-SWGR-H --gate release --provider gemini --llm-mode required
+```
+
+The key stays in the current shell's environment and is not written into RelayGate files. Cloud mode sends the selected source passages and relevant approved memory context to Google's Gemini API; use only data you are permitted to share. The demo fixture contains synthetic project records. Gemini calls are run concurrently by evidence category, while citation validation and gate decisions remain in RelayGate.
 
 LLM-extracted claims are candidates, not trusted facts. RelayGate validates source quotations and applies domain rules before producing the gate decision.
 

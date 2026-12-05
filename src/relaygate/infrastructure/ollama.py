@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from math import ceil
 
 import httpx
 
@@ -122,6 +123,17 @@ class OllamaStructuredExtractor:
                 source_material,
             ]
         )
+        try:
+            configured_context = int(os.getenv("RELAYGATE_OLLAMA_NUM_CTX", "4096"))
+        except ValueError as error:
+            raise LocalModelError("RELAYGATE_OLLAMA_NUM_CTX must be a positive integer.") from error
+        if configured_context < 2048:
+            raise LocalModelError("RELAYGATE_OLLAMA_NUM_CTX must be at least 2048.")
+        # A smaller default context lowers the model's KV-cache memory demand on
+        # typical package groups. Increase it for longer inputs so source spans
+        # are not silently pushed out of the model's context window.
+        estimated_context = ceil(len(instructions) / 3) + 768
+        num_ctx = max(configured_context, ceil(estimated_context / 1024) * 1024)
         payload = {
             "model": self.model,
             "stream": False,
@@ -134,7 +146,7 @@ class OllamaStructuredExtractor:
             ],
             # These extraction responses are short structured records. A bounded
             # context and output keep local inference responsive on developer PCs.
-            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 512},
+            "options": {"temperature": 0, "num_ctx": num_ctx, "num_predict": 512},
         }
         try:
             response = httpx.post(
