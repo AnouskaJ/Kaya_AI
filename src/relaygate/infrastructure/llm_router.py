@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from relaygate.domain.memory import MemoryCard
 from relaygate.domain.models import EvidenceClaim, Obligation, SourceSpan
 from relaygate.infrastructure.cloud_llm import CloudLLMExtractor
 from relaygate.infrastructure.ollama import OllamaHealth, OllamaStructuredExtractor
@@ -29,7 +30,11 @@ class StructuredExtractorProtocol(Protocol):
     def health(self) -> OllamaHealth: ...
 
     def extract(
-        self, spans: list[SourceSpan], obligations: list[Obligation]
+        self,
+        spans: list[SourceSpan],
+        obligations: list[Obligation],
+        *,
+        memory_context: list[MemoryCard] | None = None,
     ) -> list[EvidenceClaim]: ...
 
 
@@ -108,7 +113,7 @@ class SmartModelRouter:
                 reason="Deterministic-only mode selected.",
             )
 
-        # Parse prefix syntax like "gemini:gemini-2.5-flash" or "groq:llama-3.1-8b-instant"
+        # Parse prefix syntax like "gemini:gemini-3.5-flash-lite" or "groq:llama-3.1-8b-instant"
         resolved_provider = provider.lower().strip()
         resolved_model = model
         if resolved_model and ":" in resolved_model and resolved_provider == "auto":

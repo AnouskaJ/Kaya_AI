@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from relaygate.domain.memory import MemoryCard, MemoryStatus
 from relaygate.domain.models import InterfaceKind, Obligation, SourceSpan
 from relaygate.infrastructure.ollama import LocalModelError, OllamaStructuredExtractor
 
@@ -28,7 +29,13 @@ def test_health_check_failure(monkeypatch):
     assert "Connection refused" in (health.reason or "")
 
 
+def test_default_timeout_can_cover_slow_local_inference(monkeypatch):
+    monkeypatch.delenv("RELAYGATE_OLLAMA_TIMEOUT_SECONDS", raising=False)
+    assert OllamaStructuredExtractor().timeout_seconds == 240
+
+
 def test_extract_mocked_success(monkeypatch):
+    captured = {}
     json_response = {
         "message": {
             "content": """{
@@ -47,6 +54,7 @@ def test_extract_mocked_success(monkeypatch):
     }
 
     def mock_post(url, json, timeout):
+        captured["payload"] = json
         req = httpx.Request("POST", url)
         return httpx.Response(200, json=json_response, request=req)
 
@@ -66,10 +74,20 @@ def test_extract_mocked_success(monkeypatch):
         locator="line 1",
         text="Electrical contractor shall install grounding",
     )
-    claims = extractor.extract([span], [obligation])
+    memory_card = MemoryCard(
+        project_id="Demo",
+        title="Grounding responsibility precedent",
+        content="Prior review requires named grounding ownership.",
+        source_attribution="approved demo context",
+        status=MemoryStatus.APPROVED,
+    )
+    claims = extractor.extract([span], [obligation], memory_context=[memory_card])
     assert len(claims) == 1
     assert claims[0].value == "Electrical contractor"
     assert claims[0].extractor == f"ollama/{extractor.model}"
+    prompt = captured["payload"]["messages"][1]["content"]
+    assert memory_card.content in prompt
+    assert "Never create a claim from memory" in prompt
 
 
 def test_extract_invalid_json_raises_local_model_error(monkeypatch):
