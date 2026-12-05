@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from relaygate.domain.memory import MemoryCard
 from relaygate.domain.models import EvidenceClaim, Obligation, SourceSpan
 from relaygate.infrastructure.cloud_llm import CloudLLMExtractor
 from relaygate.infrastructure.ollama import OllamaHealth, OllamaStructuredExtractor
@@ -29,7 +30,11 @@ class StructuredExtractorProtocol(Protocol):
     def health(self) -> OllamaHealth: ...
 
     def extract(
-        self, spans: list[SourceSpan], obligations: list[Obligation]
+        self,
+        spans: list[SourceSpan],
+        obligations: list[Obligation],
+        *,
+        memory_context: list[MemoryCard] | None = None,
     ) -> list[EvidenceClaim]: ...
 
 

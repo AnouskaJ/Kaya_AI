@@ -162,6 +162,7 @@ Configuration can be supplied through environment variables:
 ```bash
 export RELAYGATE_OLLAMA_MODEL="qwen3:4b-instruct"
 export RELAYGATE_OLLAMA_BASE_URL="http://127.0.0.1:11434"
+export RELAYGATE_OLLAMA_TIMEOUT_SECONDS="240"
 ```
 
 PowerShell:
@@ -169,6 +170,7 @@ PowerShell:
 ```powershell
 $env:RELAYGATE_OLLAMA_MODEL = "qwen3:4b-instruct"
 $env:RELAYGATE_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+$env:RELAYGATE_OLLAMA_TIMEOUT_SECONDS = "240"
 ```
 
 LLM-extracted claims are candidates, not trusted facts. RelayGate validates source quotations and applies domain rules before producing the gate decision.

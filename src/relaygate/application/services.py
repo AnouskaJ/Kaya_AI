@@ -8,6 +8,7 @@ from threading import Event, Thread
 from time import monotonic
 
 from relaygate.application.memory_service import InsightsService, MemoryService
+from relaygate.domain.memory import MemoryCard
 from relaygate.domain.models import (
     AnalysisReport,
     EvidenceClaim,
@@ -65,6 +66,9 @@ class RelayGateService:
         state = self.workspace.load_state()
         package = self.workspace.find_package(package_ref)
         obligations = list(template_for(package.equipment_type))
+        active_memories = MemoryService(self.workspace).query_active_memories(
+            package_ref=package.external_ref
+        )
 
         if progress_callback:
             progress_callback(f"indexing {len(state.documents)} project documents...")
@@ -112,6 +116,7 @@ class RelayGateService:
                         obligations,
                         options.llm_mode,
                         extractor=selection.extractor,
+                        memory_context=active_memories,
                         progress_callback=progress_callback,
                     )
                     claims.extend(local_claims)
@@ -143,9 +148,6 @@ class RelayGateService:
                     )
                     extraction_notes.append(f"LLM skipped: {reason}")
 
-        # Consult Mind Memory for approved precedents
-        memory_service = MemoryService(self.workspace)
-        active_memories = memory_service.query_active_memories(package_ref=package.external_ref)
         if active_memories:
             extraction_notes.append(
                 f"{len(active_memories)} approved Mind Memory card(s) active for institutional context."
@@ -185,6 +187,7 @@ class RelayGateService:
         llm_mode: str,
         *,
         extractor: OllamaStructuredExtractor | None = None,
+        memory_context: list[MemoryCard] | None = None,
         progress_callback: Callable[[str], None] | None = None,
     ) -> tuple[list[EvidenceClaim], int, list[str]]:
         """Use small, interface-focused prompts rather than one huge request.
@@ -233,7 +236,23 @@ class RelayGateService:
                 )
                 heartbeat.start()
             try:
-                drafts = active_extractor.extract(cands, grp)
+                relevant_memory = [
+                    card
+                    for card in (memory_context or [])
+                    if any(
+                        keyword.casefold() in f"{card.title} {card.content}".casefold()
+                        for obligation in grp
+                        for keyword in obligation.keywords
+                    )
+                ][:5]
+                if relevant_memory and progress_callback:
+                    progress_callback(
+                        f"retrieved {len(relevant_memory)} approved memory card(s) "
+                        f"relevant to {kind}; keeping them separate from citable evidence..."
+                    )
+                drafts = active_extractor.extract(
+                    cands, grp, memory_context=relevant_memory
+                )
                 if progress_callback:
                     progress_callback(
                         f"received {len(drafts)} {kind} claim draft(s) in "
