@@ -5,13 +5,18 @@ import json
 
 import httpx
 
+from relaygate.application.services import RelayGateService
 from relaygate.domain.memory import MemoryCard
 from relaygate.domain.models import EvidenceClaim, SourceSpan
 from relaygate.domain.templates import template_for
 from relaygate.infrastructure.cloud_db import FirestoreClient, TursoClient
 from relaygate.infrastructure.cloud_llm import CloudLLMExtractor
 from relaygate.infrastructure.llm_router import SmartModelRouter
-from relaygate.infrastructure.ollama import OllamaHealth, OllamaStructuredExtractor
+from relaygate.infrastructure.ollama import (
+    LocalModelError,
+    OllamaHealth,
+    OllamaStructuredExtractor,
+)
 
 
 def _sample_span(text: str = "Plain text requirement.") -> SourceSpan:
@@ -97,6 +102,82 @@ def test_cloud_llm_gemini_extract_mocked(monkeypatch):
     )
     assert len(claims) == 1
     assert claims[0].extractor.startswith("gemini:")
+
+
+def test_cloud_extractor_retries_transient_503(monkeypatch):
+    extractor = CloudLLMExtractor(provider="gemini", api_key="test-key", max_retries=2)
+    attempts = 0
+    delays = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        nonlocal attempts
+        attempts += 1
+        req = httpx.Request("POST", url)
+        if attempts < 3:
+            return httpx.Response(503, request=req)
+        return httpx.Response(200, json={"ok": True}, request=req)
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr("relaygate.infrastructure.cloud_llm.time.sleep", delays.append)
+    result = extractor._post_json("https://example.test", headers={}, payload={})
+
+    assert result == {"ok": True}
+    assert attempts == 3
+    assert len(delays) == 2
+
+
+def test_cloud_extractor_does_not_retry_non_transient_http_error(monkeypatch):
+    extractor = CloudLLMExtractor(provider="gemini", api_key="test-key", max_retries=4)
+    attempts = 0
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(400, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    try:
+        extractor._post_json("https://example.test", headers={}, payload={})
+    except httpx.HTTPStatusError as error:
+        assert error.response.status_code == 400
+    else:
+        raise AssertionError("Expected a non-transient HTTP error")
+    assert attempts == 1
+
+
+def test_cloud_extraction_falls_back_to_healthy_ollama(monkeypatch):
+    obligation = template_for("mv_switchgear")[0]
+    span = _sample_span(f"{obligation.keywords[0]} shall be checked.")
+    cloud = CloudLLMExtractor(provider="gemini", api_key="test-key", max_retries=0)
+    local = OllamaStructuredExtractor(model="qwen3:4b-instruct")
+    progress = []
+
+    def raise_cloud_error(*args, **kwargs):
+        raise LocalModelError("Gemini returned HTTP 503")
+
+    monkeypatch.setattr(cloud, "extract", raise_cloud_error)
+    monkeypatch.setattr(
+        local,
+        "health",
+        lambda: OllamaHealth(reachable=True, models=(local.model,)),
+    )
+    monkeypatch.setattr(local, "extract", lambda *args, **kwargs: [])
+
+    service = object.__new__(RelayGateService)
+    service.local_extractor = local
+    claims, rejected, failed, providers = service._extract_local_claims(
+        [span],
+        [obligation],
+        "required",
+        extractor=cloud,
+        progress_callback=progress.append,
+    )
+
+    assert claims == []
+    assert rejected == 0
+    assert failed == []
+    assert providers == ["ollama"]
+    assert any("switching to local Ollama" in step for step in progress)
 
 
 def test_turso_client_executes_pipeline(monkeypatch):

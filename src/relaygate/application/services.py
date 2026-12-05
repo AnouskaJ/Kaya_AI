@@ -112,30 +112,64 @@ class RelayGateService:
                 # Auto router determined deterministic markers cover all spans
                 pass
             else:
-                health = selection.extractor.health()
+                active_extractor = selection.extractor
+                active_provider = selection.provider
+                active_reason = selection.reason
+                health = active_extractor.health()
+                if not health.reachable and isinstance(active_extractor, CloudLLMExtractor):
+                    local_health = self.local_extractor.health()
+                    if (
+                        local_health.reachable
+                        and self.local_extractor.model in local_health.models
+                    ):
+                        if progress_callback:
+                            progress_callback(
+                                f"{active_provider} is unavailable ({health.reason}); "
+                                f"switching to local Ollama ({self.local_extractor.model})..."
+                            )
+                        active_extractor = self.local_extractor
+                        active_provider = "ollama"
+                        active_reason = f"Local fallback after cloud provider unavailable: {health.reason}."
+                        health = local_health
                 if health.reachable and (
-                    selection.provider != "ollama" or selection.extractor.model in health.models
+                    active_provider != "ollama" or active_extractor.model in health.models
                 ):
                     if progress_callback:
                         progress_callback(
-                            f"{selection.provider} model {selection.extractor.model} ready; "
-                            f"{selection.reason}"
+                            f"{active_provider} model {active_extractor.model} ready; "
+                            f"{active_reason}"
                         )
-                    local_claims, rejected_count, failed_groups = self._extract_local_claims(
-                        spans,
-                        obligations,
-                        options.llm_mode,
-                        extractor=selection.extractor,
-                        memory_context=active_memories,
-                        progress_callback=progress_callback,
+                    if isinstance(active_extractor, CloudLLMExtractor) and progress_callback:
+                        active_extractor.retry_callback = (
+                            lambda retry, total, delay, status: progress_callback(
+                                f"{active_provider} returned HTTP {status or 'network error'}; "
+                                f"retry {retry}/{total} in {delay:.1f}s..."
+                            )
+                        )
+                    local_claims, rejected_count, failed_groups, used_providers = (
+                        self._extract_local_claims(
+                            spans,
+                            obligations,
+                            options.llm_mode,
+                            extractor=active_extractor,
+                            memory_context=active_memories,
+                            progress_callback=progress_callback,
+                        )
                     )
                     claims.extend(local_claims)
-                    extraction_mode = (
-                        "deterministic+local_llm"
-                        if selection.provider == "ollama"
-                        else f"deterministic+{selection.provider}"
-                    )
-                    model_name = selection.extractor.model
+                    if active_provider == "ollama" and selection.provider == "ollama":
+                        extraction_mode = "deterministic+local_llm"
+                        model_name = active_extractor.model
+                    elif "ollama" in used_providers or active_provider == "ollama":
+                        extraction_mode = f"deterministic+{selection.provider}+ollama_fallback"
+                        model_name = f"{selection.extractor.model} → {self.local_extractor.model} (fallback)"
+                        extraction_notes.append(
+                            f"Ollama handled {sum(1 for provider in used_providers if provider == 'ollama')} "
+                            "category fallback(s) after cloud extraction could not be completed."
+                        )
+                    else:
+                        extraction_mode = f"deterministic+{selection.provider}"
+                        model_name = selection.extractor.model
                     if rejected_count:
                         extraction_notes.append(
                             f"{rejected_count} model claim(s) were discarded by citation, relevance, "
@@ -197,10 +231,10 @@ class RelayGateService:
         obligations: list[Obligation],
         llm_mode: str,
         *,
-        extractor: OllamaStructuredExtractor | None = None,
+        extractor: OllamaStructuredExtractor | CloudLLMExtractor | None = None,
         memory_context: list[MemoryCard] | None = None,
         progress_callback: Callable[[str], None] | None = None,
-    ) -> tuple[list[EvidenceClaim], int, list[str]]:
+    ) -> tuple[list[EvidenceClaim], int, list[str], list[str]]:
         """Use small, interface-focused prompts rather than one huge request.
 
         A 4B local model is reliable at extracting a few adjacent obligations,
@@ -237,6 +271,7 @@ class RelayGateService:
             list[SourceSpan],
             list[EvidenceClaim] | None,
             LocalModelError | None,
+            str,
         ]:
             kind, grp, cands = item
             if progress_callback:
@@ -259,6 +294,11 @@ class RelayGateService:
 
                 heartbeat = Thread(target=report_wait, name="relaygate-llm-progress", daemon=True)
                 heartbeat.start()
+            used_provider = (
+                "ollama"
+                if isinstance(active_extractor, OllamaStructuredExtractor)
+                else getattr(active_extractor, "provider", "llm")
+            )
             try:
                 relevant_memory = [
                     card
@@ -274,23 +314,79 @@ class RelayGateService:
                         f"retrieved {len(relevant_memory)} approved memory card(s) "
                         f"relevant to {kind}; using them as search context, not as evidence..."
                     )
-                drafts = active_extractor.extract(cands, grp, memory_context=relevant_memory)
+                try:
+                    drafts = active_extractor.extract(
+                        cands, grp, memory_context=relevant_memory
+                    )
+                except LocalModelError as cloud_error:
+                    if not isinstance(active_extractor, CloudLLMExtractor):
+                        raise
+                    local_health = self.local_extractor.health()
+                    local_model_ready = (
+                        local_health.reachable
+                        and self.local_extractor.model in local_health.models
+                    )
+                    if not local_model_ready:
+                        reason = local_health.reason or (
+                            f"Ollama model {self.local_extractor.model!r} is not installed"
+                        )
+                        raise LocalModelError(
+                            f"{cloud_error}; Ollama fallback unavailable: {reason}"
+                        ) from cloud_error
+
+                    if progress_callback:
+                        progress_callback(
+                            f"{kind}: cloud retries exhausted; switching to local Ollama "
+                            f"({self.local_extractor.model}) for this category..."
+                        )
+                    used_provider = "ollama"
+                    local_started = monotonic()
+                    local_stop = Event()
+                    local_heartbeat: Thread | None = None
+                    if progress_callback:
+
+                        def report_local_wait() -> None:
+                            while not local_stop.wait(3.0):
+                                progress_callback(
+                                    f"Ollama fallback is processing {kind} evidence locally "
+                                    f"({int(monotonic() - local_started)}s elapsed)..."
+                                )
+
+                        local_heartbeat = Thread(
+                            target=report_local_wait,
+                            name="relaygate-ollama-fallback-progress",
+                            daemon=True,
+                        )
+                        local_heartbeat.start()
+                    try:
+                        drafts = self.local_extractor.extract(
+                            cands, grp, memory_context=relevant_memory
+                        )
+                    finally:
+                        local_stop.set()
+                        if local_heartbeat:
+                            local_heartbeat.join(timeout=0.2)
+                    if progress_callback:
+                        progress_callback(
+                            f"Ollama fallback returned {len(drafts)} {kind} claim draft(s) "
+                            f"in {int(monotonic() - local_started)}s; checking exact source quotes..."
+                        )
                 if progress_callback:
                     progress_callback(
                         f"received {len(drafts)} {kind} claim draft(s) in "
                         f"{int(monotonic() - started)}s; checking each quote against its "
                         "original source span..."
                     )
-                return kind, grp, cands, drafts, None
+                return kind, grp, cands, drafts, None, used_provider
             except LocalModelError as error:
-                return kind, grp, cands, None, error
+                return kind, grp, cands, None, error, used_provider
             finally:
                 stop_heartbeat.set()
                 if heartbeat:
                     heartbeat.join(timeout=0.2)
 
         if isinstance(active_extractor, CloudLLMExtractor) and len(work_items) > 1:
-            with ThreadPoolExecutor(max_workers=min(6, len(work_items))) as pool:
+            with ThreadPoolExecutor(max_workers=min(2, len(work_items))) as pool:
                 results = list(pool.map(_run_group, work_items))
         else:
             results = [_run_group(item) for item in work_items]
@@ -298,7 +394,9 @@ class RelayGateService:
         accepted: list[EvidenceClaim] = []
         rejected_count = 0
         failed_groups: list[str] = []
-        for interface_kind, group, candidates, drafts, error in results:
+        used_providers: list[str] = []
+        for interface_kind, group, candidates, drafts, error, used_provider in results:
+            used_providers.append(used_provider)
             if error is not None:
                 if llm_mode == "required":
                     raise WorkspaceError(
@@ -314,7 +412,7 @@ class RelayGateService:
                     f"validated {len(validation.accepted)} {interface_kind} claim(s) "
                     f"({validation.rejected_count} rejected)"
                 )
-        return accepted, rejected_count, failed_groups
+        return accepted, rejected_count, failed_groups, used_providers
 
     def latest_report(self, package_ref: str) -> AnalysisReport:
         package = self.workspace.find_package(package_ref)
