@@ -119,7 +119,9 @@ class OllamaStructuredExtractor:
                 {"role": "system", "content": "You are a precise evidence extraction engine."},
                 {"role": "user", "content": instructions},
             ],
-            "options": {"temperature": 0, "num_predict": 1024},
+            # These extraction responses are short structured records. A bounded
+            # context and output keep local inference responsive on developer PCs.
+            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 512},
         }
         try:
             response = httpx.post(

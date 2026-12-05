@@ -4,6 +4,8 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from threading import Event, Thread
+from time import monotonic
 
 from relaygate.application.memory_service import InsightsService, MemoryService
 from relaygate.domain.models import (
@@ -150,7 +152,9 @@ class RelayGateService:
             )
 
         if progress_callback:
-            progress_callback(f"evaluating gate policies across {len(obligations)} obligations...")
+            progress_callback(
+                f"evaluating deterministic gate policy across {len(obligations)} obligations..."
+            )
 
         findings = [
             self.policy.evaluate(obligation, claims, index)
@@ -167,6 +171,11 @@ class RelayGateService:
         )
         self.workspace.write_run(report.id, report.model_dump(mode="json"))
         InsightsService(self.workspace).record_run(report)
+        if progress_callback:
+            progress_callback(
+                f"saved {report.decision.value.upper()} decision with "
+                f"{len(findings)} evidence-linked obligation findings."
+            )
         return report
 
     def _extract_local_claims(
@@ -192,6 +201,8 @@ class RelayGateService:
 
         work_items: list[tuple[str, list[Obligation], list[SourceSpan]]] = []
         for interface_kind, group in grouped.items():
+            if progress_callback:
+                progress_callback(f"screening source spans for {interface_kind} obligations...")
             candidates = relevant_spans(spans, group)
             if candidates:
                 work_items.append((interface_kind, group, candidates))
@@ -202,13 +213,39 @@ class RelayGateService:
             kind, grp, cands = item
             if progress_callback:
                 progress_callback(
-                    f"querying {active_extractor.model} on {kind} interface "
-                    f"({len(cands)} candidates)..."
+                    f"selected {len(cands)} source spans for {kind}; "
+                    f"requesting structured claims from {active_extractor.model}..."
                 )
+            started = monotonic()
+            stop_heartbeat = Event()
+            heartbeat: Thread | None = None
+            if progress_callback and isinstance(active_extractor, OllamaStructuredExtractor):
+                def report_wait() -> None:
+                    while not stop_heartbeat.wait(3.0):
+                        elapsed = int(monotonic() - started)
+                        progress_callback(
+                            f"local inference running for {elapsed}s on {kind}; "
+                            "waiting for structured output (source evidence stays local)..."
+                        )
+
+                heartbeat = Thread(
+                    target=report_wait, name="relaygate-llm-progress", daemon=True
+                )
+                heartbeat.start()
             try:
-                return kind, grp, cands, active_extractor.extract(cands, grp), None
+                drafts = active_extractor.extract(cands, grp)
+                if progress_callback:
+                    progress_callback(
+                        f"received {len(drafts)} {kind} claim draft(s) in "
+                        f"{int(monotonic() - started)}s; validating source citations..."
+                    )
+                return kind, grp, cands, drafts, None
             except LocalModelError as error:
                 return kind, grp, cands, None, error
+            finally:
+                stop_heartbeat.set()
+                if heartbeat:
+                    heartbeat.join(timeout=0.2)
 
         if isinstance(active_extractor, CloudLLMExtractor) and len(work_items) > 1:
             with ThreadPoolExecutor(max_workers=min(6, len(work_items))) as pool:
